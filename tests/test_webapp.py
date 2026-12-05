@@ -105,3 +105,15 @@ def test_rejects_tiny_image(client):
 
 def test_unknown_engine(client):
     assert _post(client, engines="nope").status_code == 400
+
+
+def test_parse_endpoint_runs_rules_on_text(client):
+    r = client.post("/api/parse", json={"raw_text": RAW})
+    d = r.get_json()
+    assert r.status_code == 200 and d["ok"] and d["engine"] == "tesseract"
+    assert d["result"]["amount"] == 1500 and d["result"]["raw_text"] == RAW
+
+
+def test_parse_endpoint_rejects_bad_input(client):
+    assert client.post("/api/parse", json={"raw_text": 5}).status_code == 400
+    assert client.post("/api/parse", json={"raw_text": "x" * 50_001}).status_code == 400

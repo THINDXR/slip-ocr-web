@@ -178,6 +178,8 @@ async function loadEngines() {
   try {
     const r = await fetch("/api/engines"); const d = await r.json();
     engineList = d.engines;
+    // server ไม่มีโปรแกรม tesseract (เช่นบน Vercel) -> รัน tesseract.js ใน browser แทน
+    for (const e of engineList) if (e.name === "tesseract" && !e.ready) Object.assign(e, { ready: true, browser: true, error: null });
     $("#limits").textContent = `JPG / PNG ไม่เกิน ${d.max_file_mb} MB`;
     box.replaceChildren(...engineList.map((e, i) => {
       const info = ENGINE_TH[e.name] || { title: e.name, desc: "" };
@@ -187,7 +189,9 @@ async function loadEngines() {
       return el("label", { class: "engine" + (e.ready ? "" : " disabled"), for: "eng-" + e.name }, cb,
         el("div", {},
           el("b", { text: info.title }), el("span", { class: "tag " + (e.external ? "ext" : "local"), text: e.external ? "ส่งภาพออกนอกเครื่อง" : "ในเครื่อง" }),
-          el("div", { class: "muted small", text: info.desc + (e.model ? ` · ${e.model}` : "") }),
+          el("div", { class: "muted small", text: e.browser
+            ? "OCR ในเบราว์เซอร์ ฟรี ภาพไม่ออกจากเครื่อง (ส่งเฉพาะข้อความไปแยกข้อมูล) ครั้งแรกต้องโหลดชุดภาษา ~3 MB"
+            : info.desc + (e.model ? ` · ${e.model}` : "") }),
           e.ready ? null : el("div", { class: "small", style: "color:var(--bad)", text: "ยังใช้ไม่ได้: " + e.error })));
     }));
   } catch (err) { box.replaceChildren(el("div", { class: "error", text: "โหลดรายการ engine ไม่ได้: " + err })); }
@@ -228,18 +232,77 @@ function pickFile(f) {
 $("#run").addEventListener("click", async () => {
   const btn = $("#run"); btn.disabled = true;
   btn.replaceChildren(el("span", { class: "spinner" }), "กำลังอ่าน…");
-  const fd = new FormData();
-  fd.append("image", selectedFile);
-  chosenEngines().forEach(n => fd.append("engines", n));
-  if ($("#allowExternal").checked) fd.append("allow_external", "1");
+  const chosen = chosenEngines();
+  const isBrowser = (n) => engineList.find(e => e.name === n)?.browser;
+  const serverNames = chosen.filter(n => !isBrowser(n)), browserNames = chosen.filter(isBrowser);
   try {
-    const r = await fetch("/api/ocr", { method: "POST", body: fd });
-    const d = await r.json().catch(() => ({ error: `เซิร์ฟเวอร์ตอบกลับ ${r.status}` }));
-    if (!r.ok || d.error) showError(d.error || `เซิร์ฟเวอร์ตอบกลับ ${r.status}`);
-    else { lastData = d; renderAll(0); if (window.innerWidth <= 860) $("#out").scrollIntoView({ behavior: "smooth" }); }
-  } catch (err) { showError("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้: " + err); }
+    let d = { file: fileInfo(), runs: [] };
+    const jobs = [];
+    if (serverNames.length) {
+      const fd = new FormData();
+      fd.append("image", selectedFile);
+      serverNames.forEach(n => fd.append("engines", n));
+      if ($("#allowExternal").checked) fd.append("allow_external", "1");
+      jobs.push(fetch("/api/ocr", { method: "POST", body: fd }).then(async r => {
+        const s = await r.json().catch(() => ({ error: `เซิร์ฟเวอร์ตอบกลับ ${r.status}` }));
+        if (!r.ok || s.error) throw new Error(s.error || `เซิร์ฟเวอร์ตอบกลับ ${r.status}`);
+        return s;
+      }));
+    }
+    if (browserNames.length) jobs.push(browserTesseract(btn).then(run => ({ runs: [run] })));
+    for (const s of await Promise.all(jobs)) { if (s.file) d.file = s.file; d.runs.push(...s.runs); }
+    d.runs.sort((a, b) => chosen.indexOf(a.engine) - chosen.indexOf(b.engine));
+    lastData = d; renderAll(0); if (window.innerWidth <= 860) $("#out").scrollIntoView({ behavior: "smooth" });
+  } catch (err) { showError(err.message || String(err)); }
   btn.textContent = "อ่านสลิป"; syncControls();
 });
+function fileInfo() {
+  const img = $("#preview");
+  return { name: selectedFile.name, mime: selectedFile.type, width: img.naturalWidth, height: img.naturalHeight,
+    kb: Math.round(selectedFile.size / 102.4) / 10 };
+}
+
+// ---------- tesseract.js (OCR ในเบราว์เซอร์ เมื่อ server ไม่มี tesseract) ----------
+let tessWorker = null;
+function loadScript(src) {
+  return new Promise((ok, fail) => document.head.append(el("script", { src, onload: ok, onerror: () => fail(new Error("โหลด tesseract.js ไม่ได้")) })));
+}
+async function browserTesseract(btn) {
+  const t0 = performance.now();
+  try {
+    if (!tessWorker) {
+      if (!window.Tesseract) await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js");
+      btn.replaceChildren(el("span", { class: "spinner" }), "กำลังโหลดชุดภาษาไทย…");
+      tessWorker = await Tesseract.createWorker(["tha", "eng"], 1, { langPath: "/static/tessdata" });  // tessdata_fast ชุดเดียวกับ Tesseract ฝั่ง server
+      await tessWorker.setParameters({ tessedit_pageseg_mode: "6" });  // ตรงกับ TESSERACT_PSM ฝั่ง server
+    }
+    btn.replaceChildren(el("span", { class: "spinner" }), "กำลังอ่าน…");
+    const { data } = await tessWorker.recognize(await preprocess($("#preview")));
+    const r = await fetch("/api/parse", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ raw_text: data.text }) });
+    const run = await r.json().catch(() => ({ error: `เซิร์ฟเวอร์ตอบกลับ ${r.status}` }));
+    if (!r.ok || run.error) return { engine: "tesseract", ok: false, error: run.error || `เซิร์ฟเวอร์ตอบกลับ ${r.status}` };
+    run.seconds = Math.round((performance.now() - t0) / 10) / 100;
+    return run;
+  } catch (err) { return { engine: "tesseract", ok: false, error: "OCR ในเบราว์เซอร์ไม่สำเร็จ: " + (err.message || err) }; }
+}
+// เหมือน TesseractEngine._preprocess: ขาวดำ, ขยาย 2 เท่าถ้ากว้างไม่ถึง 1000px, autocontrast
+async function preprocess(img) {
+  await img.decode();
+  const k = img.naturalWidth < 1000 ? 2 : 1;
+  const c = el("canvas"); c.width = img.naturalWidth * k; c.height = img.naturalHeight * k;
+  const ctx = c.getContext("2d"); ctx.imageSmoothingQuality = "high"; ctx.drawImage(img, 0, 0, c.width, c.height);
+  const im = ctx.getImageData(0, 0, c.width, c.height), p = im.data;
+  let lo = 255, hi = 0;
+  for (let i = 0; i < p.length; i += 4) {
+    const g = (p[i] * 299 + p[i + 1] * 587 + p[i + 2] * 114) / 1000;
+    p[i] = g; if (g < lo) lo = g; if (g > hi) hi = g;
+  }
+  const s = hi > lo ? 255 / (hi - lo) : 1;
+  for (let i = 0; i < p.length; i += 4) p[i] = p[i + 1] = p[i + 2] = (p[i] - lo) * s;
+  ctx.putImageData(im, 0, 0);
+  return c;
+}
 function showError(msg) { $("#out").replaceChildren(el("div", { class: "error", text: msg })); }
 
 // ---------- render ----------

@@ -156,6 +156,23 @@ def api_ocr():
     )
 
 
+@app.post("/api/parse")
+def api_parse():
+    """รับข้อความที่ OCR ใน browser (tesseract.js) อ่านได้ แล้วแยกข้อมูลด้วย rule parser ชุดเดียวกัน
+    ใช้เมื่อ server ไม่มีโปรแกรม tesseract (เช่นบน Vercel) ภาพไม่ถูกส่งมา มีแต่ข้อความ"""
+    body = request.get_json(silent=True) or {}
+    raw = body.get("raw_text")
+    if not isinstance(raw, str):
+        return jsonify({"error": "ต้องส่ง raw_text เป็นข้อความ"}), 400
+    if len(raw) > 50_000:
+        return jsonify({"error": "ข้อความยาวเกินไป"}), 400
+    t0 = time.perf_counter()
+    result, meta = text_parser.parse(raw)
+    meta.update({"engine": "tesseract", "ocr": "tesseract.js (browser)"})
+    return jsonify({"engine": "tesseract", "ok": True, "result": result, "meta": meta,
+                    "seconds": round(time.perf_counter() - t0, 2)})
+
+
 @app.errorhandler(413)
 def too_large(_exc):
     return jsonify({"error": f"ไฟล์ใหญ่เกิน {max_bytes() / 1024 / 1024:.0f} MB"}), 413
