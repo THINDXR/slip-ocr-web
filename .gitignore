@@ -1,0 +1,13 @@
+# ความลับ
+.env
+
+# ภาพสลิปและผลลัพธ์ที่มีข้อความจากสลิป ห้าม commit
+samples/
+synthetic_samples/
+results/
+ground_truth/ground_truth.csv
+
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/

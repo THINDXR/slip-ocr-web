@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slip OCR · อ่านสลิปโอนเงิน</title>
+<style>
+  :root {
+    --bg: #f4f2ee; --card: #ffffff; --ink: #1d1f24; --muted: #6b6f78; --line: #e3e0da;
+    --accent: #0f6b5c; --accent-soft: #e3f1ee;
+    --ok: #1f7a4d; --ok-bg: #e5f4ea; --warn: #9a5b00; --warn-bg: #fdf1dc; --bad: #a8323a; --bad-bg: #fbe7e8;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "IBM Plex Sans Thai", "Sarabun", "Noto Sans Thai", "Leelawadee UI", system-ui, sans-serif;
+    font-size: 15px; line-height: 1.55; }
+  header { padding: 22px 28px 14px; display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+  header p { margin: 0; color: var(--muted); }
+  main { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 20px; padding: 0 28px 40px; align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 0 14px 30px; } header { padding: 18px 14px 10px; } #preview { max-height: 300px; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .stack > * + * { margin-top: 14px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+
+  /* upload */
+  #drop { border: 2px dashed #c9c4bb; border-radius: 12px; padding: 22px 14px; text-align: center; cursor: pointer;
+    transition: border-color .15s, background .15s; background: #faf9f6; }
+  #drop:hover, #drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  #drop strong { display: block; font-size: 15px; }
+  #preview { display: none; width: 100%; max-height: 520px; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); background: #faf9f6; }
+  #fileinfo { font-size: 13px; color: var(--muted); }
+
+  .engine { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+  .engine + .engine { margin-top: 8px; }
+  .engine input { margin-top: 4px; }
+  .engine.disabled { opacity: .55; }
+  .engine b { font-weight: 600; }
+  .tag { display: inline-block; font-size: 11.5px; padding: 1px 8px; border-radius: 99px; margin-left: 6px; vertical-align: 1px; }
+  .tag.local { background: var(--ok-bg); color: var(--ok); }
+  .tag.ext { background: var(--warn-bg); color: var(--warn); }
+  #consent { display: none; background: var(--warn-bg); color: #5c3a00; border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
+  #consent label { display: flex; gap: 8px; align-items: flex-start; }
+  #consent input { margin-top: 4px; }
+
+  button { font: inherit; cursor: pointer; border-radius: 10px; border: 1px solid var(--line); background: var(--card); padding: 8px 14px; }
+  button.primary { width: 100%; background: var(--accent); color: #fff; border-color: var(--accent); padding: 11px; font-weight: 600; font-size: 15.5px; }
+  button.primary:disabled { background: #9db9b3; border-color: #9db9b3; cursor: not-allowed; }
+  button.ghost { padding: 5px 10px; font-size: 13px; }
+
+  /* results */
+  #empty { text-align: center; padding: 60px 20px; color: var(--muted); }
+  #empty .big { font-size: 40px; }
+  .error { background: var(--bad-bg); color: var(--bad); border-radius: 10px; padding: 12px 14px; white-space: pre-wrap; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tabs button.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .stat { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .stat .label { font-size: 12.5px; color: var(--muted); }
+  .stat .value { font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
+  .stat .value.amount { color: var(--accent); }
+  .meter { height: 6px; background: #eee9e1; border-radius: 99px; overflow: hidden; margin-top: 6px; display: flex; }
+  .meter span { display: block; height: 100%; }
+
+  table.fields { width: 100%; border-collapse: collapse; }
+  table.fields th, table.fields td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.fields th { font-size: 12.5px; color: var(--muted); font-weight: 500; }
+  table.fields td.key { width: 150px; }
+  table.fields td.key small { display: block; color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
+  table.fields td.val { font-size: 15.5px; word-break: break-word; }
+  table.fields td.val .null { color: var(--muted); font-style: italic; }
+  table.fields td.val .sub { display: block; font-size: 12.5px; color: var(--muted); }
+  table.fields td.stat-cell { width: 120px; }
+  .pill { display: inline-block; font-size: 12.5px; padding: 2px 10px; border-radius: 99px; white-space: nowrap; }
+  .pill.ok { background: var(--ok-bg); color: var(--ok); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .pill.bad { background: var(--bad-bg); color: var(--bad); }
+  .diff { font-size: 12.5px; color: var(--muted); }
+  .diff b { color: var(--warn); font-weight: 600; }
+
+  ul.notes { margin: 0; padding-left: 18px; }
+  ul.notes li + li { margin-top: 4px; }
+  details { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+  details + details { margin-top: 10px; }
+  summary { cursor: pointer; font-weight: 600; }
+  pre { background: #f7f5f1; border-radius: 10px; padding: 12px; overflow: auto; max-height: 420px; font-family: var(--mono);
+    font-size: 13px; white-space: pre-wrap; word-break: break-word; margin: 10px 0 0; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13.5px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; font-family: var(--mono); word-break: break-word; }
+  .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid rgba(255,255,255,.5); border-top-color: #fff;
+    border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>อ่านสลิปโอนเงิน</h1>
+  <p>อัปโหลดรูปสลิป แล้วดูว่าระบบอ่านแยกข้อมูลอะไรออกมาได้บ้าง</p>
+</header>
+
+<main>
+  <!-- ฝั่งซ้าย: อัปโหลด + ตัวเลือก -->
+  <section class="stack">
+    <div class="card stack">
+      <h2>1. เลือกรูปสลิป</h2>
+      <div id="drop" tabindex="0" role="button" aria-label="เลือกรูปสลิป">
+        <strong>ลากรูปมาวาง หรือคลิกเพื่อเลือก</strong>
+        <span class="muted small" id="limits">JPG / PNG</span>
+      </div>
+      <input type="file" id="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden>
+      <img id="preview" alt="ภาพสลิปที่เลือก">
+      <div id="fileinfo"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. เลือกวิธีอ่าน</h2>
+      <div id="engines"><span class="muted small">กำลังตรวจ engine…</span></div>
+      <div id="consent" style="margin-top:10px">
+        <label><input type="checkbox" id="allowExternal">
+          <span>ยืนยันว่าส่งภาพนี้ออกนอกเครื่องได้ (ภาพจะถูกส่งไปยัง Google) ใช้เฉพาะสลิปที่ปกปิดชื่อ เลขบัญชี และเลขอ้างอิงแล้ว หรือข้อมูลตัวอย่าง</span>
+        </label>
+      </div>
+    </div>
+
+    <button class="primary" id="run" disabled>อ่านสลิป</button>
+    <p class="muted small" style="margin:0">ภาพอยู่ในหน่วยความจำระหว่างประมวลผลเท่านั้น ไม่มีการบันทึกภาพหรือผลลัพธ์ลงดิสก์</p>
+  </section>
+
+  <!-- ฝั่งขวา: ผลลัพธ์ -->
+  <section class="card" id="out">
+    <div id="empty"><div class="big">🧾</div>เลือกรูปสลิปแล้วกด “อ่านสลิป” ผลลัพธ์จะแสดงที่นี่</div>
+  </section>
+</main>
+
+<script>
+const FIELD_INFO = {
+  bank:             { th: "ธนาคาร" },
+  transaction_type: { th: "ประเภทรายการ" },
+  amount:           { th: "จำนวนเงิน" },
+  date:             { th: "วันที่" },
+  time:             { th: "เวลา" },
+  sender:           { th: "ผู้โอน" },
+  receiver:         { th: "ผู้รับ" },
+  reference_id:     { th: "เลขที่อ้างอิง" },
+};
+const FIELDS = Object.keys(FIELD_INFO);
+const BANK_TH = { KBANK: "กสิกรไทย", SCB: "ไทยพาณิชย์", BBL: "กรุงเทพ", KTB: "กรุงไทย", BAY: "กรุงศรีอยุธยา",
+  TTB: "ทหารไทยธนชาต", GSB: "ออมสิน", BAAC: "ธ.ก.ส.", UOB: "ยูโอบี", CIMB: "ซีไอเอ็มบี ไทย", KKP: "เกียรตินาคินภัทร",
+  LHB: "แลนด์ แอนด์ เฮ้าส์", GHB: "อาคารสงเคราะห์", TISCO: "ทิสโก้" };
+const TXN_TH = { transfer: "โอนเงิน", bill_payment: "จ่ายบิล", qr_payment: "จ่ายด้วย QR", topup: "เติมเงิน", withdrawal: "ถอนเงิน" };
+const ENGINE_TH = {
+  tesseract: { title: "Tesseract + กฎแยกข้อมูล", desc: "OCR ในเครื่อง ฟรี ภาพไม่ออกไปไหน" },
+  gemini:    { title: "Gemini", desc: "ให้โมเดล AI อ่านภาพและแยกข้อมูล" },
+};
+
+const $ = (s) => document.querySelector(s);
+let selectedFile = null, engineList = [], lastData = null;
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v; else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null) n.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return n;
+}
+
+// ---------- engine list ----------
+async function loadEngines() {
+  const box = $("#engines");
+  try {
+    const r = await fetch("/api/engines"); const d = await r.json();
+    engineList = d.engines;
+    $("#limits").textContent = `JPG / PNG ไม่เกิน ${d.max_file_mb} MB`;
+    box.replaceChildren(...engineList.map((e, i) => {
+      const info = ENGINE_TH[e.name] || { title: e.name, desc: "" };
+      const cb = el("input", { type: "checkbox", value: e.name, id: "eng-" + e.name });
+      if (!e.ready) cb.disabled = true; else if (!engineList.slice(0, i).some(x => x.ready)) cb.checked = true;
+      cb.addEventListener("change", syncControls);
+      return el("label", { class: "engine" + (e.ready ? "" : " disabled"), for: "eng-" + e.name }, cb,
+        el("div", {},
+          el("b", { text: info.title }), el("span", { class: "tag " + (e.external ? "ext" : "local"), text: e.external ? "ส่งภาพออกนอกเครื่อง" : "ในเครื่อง" }),
+          el("div", { class: "muted small", text: info.desc + (e.model ? ` · ${e.model}` : "") }),
+          e.ready ? null : el("div", { class: "small", style: "color:var(--bad)", text: "ยังใช้ไม่ได้: " + e.error })));
+    }));
+  } catch (err) { box.replaceChildren(el("div", { class: "error", text: "โหลดรายการ engine ไม่ได้: " + err })); }
+  syncControls();
+}
+function chosenEngines() { return [...document.querySelectorAll("#engines input:checked")].map(i => i.value); }
+function syncControls() {
+  const chosen = chosenEngines();
+  const needsConsent = chosen.some(n => engineList.find(e => e.name === n)?.external);
+  $("#consent").style.display = needsConsent ? "block" : "none";
+  $("#run").disabled = !selectedFile || !chosen.length || (needsConsent && !$("#allowExternal").checked);
+}
+$("#allowExternal").addEventListener("change", syncControls);
+
+// ---------- file picking ----------
+const drop = $("#drop"), fileInput = $("#file");
+drop.addEventListener("click", () => fileInput.click());
+drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); } });
+fileInput.addEventListener("change", () => fileInput.files[0] && pickFile(fileInput.files[0]));
+["dragenter", "dragover"].forEach(t => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => e.dataTransfer.files[0] && pickFile(e.dataTransfer.files[0]));
+document.addEventListener("paste", (e) => {
+  const f = [...(e.clipboardData?.files || [])].find(f => /image\/(png|jpeg)/.test(f.type));
+  if (f) pickFile(new File([f], f.name && f.name !== "image.png" ? f.name : (f.type === "image/png" ? "pasted.png" : "pasted.jpg"), { type: f.type }));
+});
+function pickFile(f) {
+  selectedFile = f;
+  const img = $("#preview");
+  if (img.src) URL.revokeObjectURL(img.src);
+  img.src = URL.createObjectURL(f); img.style.display = "block";
+  $("#fileinfo").textContent = `${f.name} · ${(f.size / 1024).toFixed(0)} KB`;
+  drop.querySelector("strong").textContent = "เปลี่ยนรูป (คลิกหรือลากมาวาง)";
+  syncControls();
+}
+
+// ---------- run ----------
+$("#run").addEventListener("click", async () => {
+  const btn = $("#run"); btn.disabled = true;
+  btn.replaceChildren(el("span", { class: "spinner" }), "กำลังอ่าน…");
+  const fd = new FormData();
+  fd.append("image", selectedFile);
+  chosenEngines().forEach(n => fd.append("engines", n));
+  if ($("#allowExternal").checked) fd.append("allow_external", "1");
+  try {
+    const r = await fetch("/api/ocr", { method: "POST", body: fd });
+    const d = await r.json().catch(() => ({ error: `เซิร์ฟเวอร์ตอบกลับ ${r.status}` }));
+    if (!r.ok || d.error) showError(d.error || `เซิร์ฟเวอร์ตอบกลับ ${r.status}`);
+    else { lastData = d; renderAll(0); if (window.innerWidth <= 860) $("#out").scrollIntoView({ behavior: "smooth" }); }
+  } catch (err) { showError("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้: " + err); }
+  btn.textContent = "อ่านสลิป"; syncControls();
+});
+function showError(msg) { $("#out").replaceChildren(el("div", { class: "error", text: msg })); }
+
+// ---------- render ----------
+function fieldStatus(field, result) {
+  const v = result[field], unsure = (result.uncertain_fields || []).includes(field);
+  if (v === null || v === undefined || v === "") return { cls: "bad", label: "อ่านไม่ได้" };
+  if (unsure) return { cls: "warn", label: "ไม่แน่ใจ" };
+  return { cls: "ok", label: "อ่านได้" };
+}
+function fmtAmount(n) { return Number(n).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function fmtValue(field, v) {
+  if (v === null || v === undefined || v === "") return el("span", { class: "null", text: "— ไม่พบ —" });
+  if (field === "amount") return el("span", {}, fmtAmount(v) + " บาท");
+  if (field === "bank") return el("span", {}, v, BANK_TH[v] ? el("span", { class: "sub", text: BANK_TH[v] }) : null);
+  if (field === "transaction_type") return el("span", {}, TXN_TH[v] || v, el("span", { class: "sub", text: v }));
+  return el("span", { text: v });
+}
+
+function renderAll(activeIdx) {
+  const d = lastData, out = $("#out");
+  const kids = [];
+  if (d.runs.length > 1) {
+    kids.push(el("div", { class: "tabs" }, d.runs.map((run, i) => el("button", {
+      class: i === activeIdx ? "active" : "", text: (ENGINE_TH[run.engine]?.title || run.engine), onclick: () => renderAll(i) }))));
+  }
+  kids.push(renderRun(d.runs[activeIdx], d.file));
+  out.replaceChildren(...kids);
+}
+
+function renderRun(run, file) {
+  if (!run.ok) return el("div", { class: "error", text: `${run.engine}: ${run.error}` });
+  const r = run.result, m = run.meta || {};
+  const counts = { ok: 0, warn: 0, bad: 0 };
+  FIELDS.forEach(f => counts[fieldStatus(f, r).cls]++);
+  const pct = (n) => (n / FIELDS.length * 100) + "%";
+  const wrap = el("div", { class: "stack" });
+
+  // summary
+  const tokens = m.input_tokens != null ? `${m.input_tokens} / ${m.output_tokens}` : null;
+  wrap.append(el("div", { class: "summary" },
+    el("div", { class: "stat" }, el("div", { class: "label", text: "อ่านแยกได้" }),
+      el("div", { class: "value", text: `${counts.ok + counts.warn} / ${FIELDS.length} ช่อง` }),
+      el("div", { class: "meter" }, el("span", { style: `width:${pct(counts.ok)};background:var(--ok)` }),
+        el("span", { style: `width:${pct(counts.warn)};background:#e0a63c` })),
+      el("div", { class: "small muted", text: `อ่านได้ ${counts.ok} · ไม่แน่ใจ ${counts.warn} · ไม่พบ ${counts.bad}` })),
+    el("div", { class: "stat" }, el("div", { class: "label", text: "จำนวนเงิน" }),
+      el("div", { class: "value amount", text: r.amount != null ? "฿" + fmtAmount(r.amount) : "—" })),
+    el("div", { class: "stat" }, el("div", { class: "label", text: "เวลาที่ใช้" }),
+      el("div", { class: "value", text: `${run.seconds} วิ` }),
+      el("div", { class: "small muted", text: tokens ? `token เข้า/ออก ${tokens}` : (ENGINE_TH[run.engine]?.title || run.engine) }))));
+
+  // field table
+  const rulesRes = run.rules_on_raw?.result;
+  const tbody = el("tbody", {}, FIELDS.map(f => {
+    const st = fieldStatus(f, r);
+    let diff = null;
+    if (rulesRes) {
+      const a = r[f] ?? null, b = rulesRes[f] ?? null;
+      if (String(a) !== String(b)) diff = el("div", { class: "diff" }, "กฎแยกข้อมูลบน raw_text เดียวกันได้: ", el("b", { text: b === null ? "ไม่พบ" : (f === "amount" ? fmtAmount(b) : b) }));
+    }
+    return el("tr", {},
+      el("td", { class: "key" }, FIELD_INFO[f].th, el("small", { text: f })),
+      el("td", { class: "val" }, fmtValue(f, r[f]), f === "date" && m.date_format ? el("span", { class: "sub", text: "รูปแบบ: " + m.date_format }) : null, diff),
+      el("td", { class: "stat-cell" }, el("span", { class: "pill " + st.cls, text: st.label })));
+  }));
+  wrap.append(el("div", {}, el("h2", { text: "ข้อมูลที่แยกได้" }),
+    el("table", { class: "fields" }, el("thead", {}, el("tr", {}, el("th", { text: "ช่อง" }), el("th", { text: "ค่าที่อ่านได้" }), el("th", { text: "สถานะ" }))), tbody)));
+
+  // warnings / notes
+  const notes = [...(m.warnings || []), ...(m.notes || [])];
+  if (notes.length) wrap.append(el("div", { class: "stat" }, el("h2", { text: "คำเตือนและหมายเหตุ" }),
+    el("ul", { class: "notes small" }, notes.map(n => el("li", { text: n })))));
+
+  // raw text
+  const rawPre = el("pre", { text: r.raw_text || "(ว่าง)" });
+  wrap.append(el("details", { open: "" },
+    el("summary", { text: `ข้อความดิบที่ OCR อ่านได้ (${(r.raw_text || "").split("\n").filter(Boolean).length} บรรทัด)` }),
+    el("div", { class: "row", style: "margin-top:8px" }, copyBtn("คัดลอกข้อความ", () => r.raw_text || "")), rawPre));
+
+  // candidates / debug
+  const dl = el("dl", { class: "kv" });
+  const metaShow = { ...m }; delete metaShow.warnings; delete metaShow.notes;
+  for (const [k, v] of Object.entries(metaShow)) {
+    if (v === null || v === undefined || (Array.isArray(v) && !v.length)) continue;
+    dl.append(el("dt", { text: k }), el("dd", { text: typeof v === "object" ? JSON.stringify(v) : String(v) }));
+  }
+  dl.append(el("dt", { text: "file" }), el("dd", { text: `${file.name} · ${file.width}×${file.height} · ${file.kb} KB` }));
+  wrap.append(el("details", {}, el("summary", { text: "รายละเอียดการแยกข้อมูล (ตัวเลือกที่พบ, การตั้งค่า)" }), el("div", { style: "margin-top:10px" }, dl)));
+
+  // json
+  const json = JSON.stringify(r, null, 2);
+  wrap.append(el("details", {}, el("summary", { text: "JSON ผลลัพธ์" }),
+    el("div", { class: "row", style: "margin-top:8px" }, copyBtn("คัดลอก JSON", () => json),
+      el("button", { class: "ghost", text: "ดาวน์โหลด .json", onclick: () => {
+        const a = el("a", { href: URL.createObjectURL(new Blob([json], { type: "application/json" })), download: file.name.replace(/\.\w+$/, "") + `.${run.engine}.json` });
+        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      } })),
+    el("pre", { text: json })));
+  return wrap;
+}
+function copyBtn(label, getText) {
+  const b = el("button", { class: "ghost", text: label });
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(getText()); b.textContent = "คัดลอกแล้ว ✓"; }
+    catch { b.textContent = "คัดลอกไม่ได้"; }
+    setTimeout(() => (b.textContent = label), 1500);
+  });
+  return b;
+}
+
+loadEngines();
+</script>
+</body>
+</html>

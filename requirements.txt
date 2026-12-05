@@ -1,0 +1,13 @@
+# จำเป็น
+pillow>=10.0
+pytesseract>=0.3.10       # ต้องติดตั้งโปรแกรม Tesseract + ชุดภาษา tha แยกต่างหาก (ดู README)
+python-dotenv>=1.0        # โหลด .env อัตโนมัติ (ไม่บังคับ)
+
+# เว็บแอป (python -m webapp)
+flask>=3.0
+
+# สำหรับ engine gemini
+google-genai>=1.0
+
+# สำหรับรัน unit test
+pytest>=8.0

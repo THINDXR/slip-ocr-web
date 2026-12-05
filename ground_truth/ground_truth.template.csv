@@ -1,0 +1,2 @@
+file,bank,transaction_type,amount,date,time,sender,receiver,reference_id
+# ตัวอย่าง (แถวที่ช่อง file ขึ้นต้นด้วย # จะถูกข้าม): slip_001.jpg,KBANK,transfer,1500.00,29 พ.ย. 69,13:05,นาย ทดสอบ ก.,น.ส. ตัวอย่าง ข.,016123ABC4567

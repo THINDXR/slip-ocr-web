@@ -1,0 +1,8 @@
+.env
+.venv/
+samples/
+synthetic_samples/
+results/
+ground_truth/ground_truth.csv
+tests/
+__pycache__/
